@@ -1,15 +1,31 @@
 import json, os, sqlite3, datetime, threading, time
+import hmac, ipaddress
 from flask import Flask, request, jsonify, Response
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-DB = os.path.join(BASE, "counts.db")
+DB = os.environ.get("CAFETERIA_DB") or os.path.join(BASE, "counts.db")   # 기록 DB. 테스트·시험 실행 때는 다른 경로로
 STATE_PATH = os.path.join(BASE, "state_latest.json")
 LAYOUT_PATH = os.path.join(BASE, "layout.json")
 ZONE_SEATS_PATH = os.path.join(BASE, "zone_seats.json")
-TOKEN = open(os.path.join(BASE, "token.txt")).read().strip()
+
+
+def _load_token():
+    """라즈베리파이와 나눠 쓰는 비밀 값. 환경변수 CAFETERIA_TOKEN 이 먼저, 없으면 옆의 token.txt (저장소에는 넣지 않음)."""
+    env = os.environ.get("CAFETERIA_TOKEN", "").strip()
+    if env:
+        return env
+    path = os.path.join(BASE, "token.txt")
+    if not os.path.exists(path):
+        raise SystemExit("토큰이 없습니다. CAFETERIA_TOKEN 환경변수를 주거나 `openssl rand -hex 24 > token.txt` 로 만들어 주세요.")
+    return open(path).read().strip()
+
+
+TOKEN = _load_token()
 
 CAPACITY = 120                   # 좌석 수 (테이블 등록이 끝나면 등록된 좌석 수를 자동으로 씀)
 KIOSK_CAMS = {"cam4"}            # 키오스크 줄 카메라: 좌석 인원 합계에서 뺌
+KIOSK_N, KIOSK_RATE = 3, 4.0     # 키오스크 대수, 분당 처리 인원 (라즈베리파이 people_count.py 와 같게)
+TAILNET = ipaddress.ip_network("100.64.0.0/10")   # Tailscale 이 기기에 주는 주소 범위 (CGNAT 대역)
 ALLOWED_INGEST = {"<라즈베리파이 Tailscale IP>"}   # 데이터 입력(/api/ingest, /api/state)을 허용하는 주소 (라즈베리파이 Tailscale IP)
 STALE_SEC = 60
 OPEN_START, OPEN_END = "08:00", "19:30"
@@ -152,8 +168,13 @@ def cached(key, fn):
     return val
 
 
+def token_ok():
+    """X-API-Key 헤더가 토큰과 같은지. 글자 수만큼 시간이 달라지는 != 대신 compare_digest 로 비교한다."""
+    return hmac.compare_digest(request.headers.get("X-API-Key", "").encode(), TOKEN.encode())
+
+
 def authorized():
-    if request.headers.get("X-API-Key") != TOKEN:
+    if not token_ok():
         return False
     return request.remote_addr in ALLOWED_INGEST
 
@@ -239,19 +260,20 @@ def latest():
     kiosk = st.get("kiosk") if fresh_state else None
     if kiosk is None and kiosk_count(cams) is not None:      # 상태 파일 전이라도 cam4 인원으로 계산
         k = kiosk_count(cams)
-        q = max(0, k - 3)
-        kiosk = {"people": k, "queue": q, "wait_min": round(q / 4.0, 1), "n": 3, "rate": 4.0, "estimated": True}
+        q = max(0, k - KIOSK_N)
+        kiosk = {"people": k, "queue": q, "wait_min": round(q / KIOSK_RATE, 1), "n": KIOSK_N, "rate": KIOSK_RATE, "estimated": True}
 
     used_seats = seat_range = None
     if summ and summ.get("total"):
-        # 좌석과 사람을 함께 봄 (docs: 혼잡도-계산.md): 사용 좌석 = max(점유 테이블 좌석 합, 전체 인원)
+        # 좌석과 사람을 함께 봄 (docs: 혼잡도_계산.md): 사용 좌석 = max(점유 테이블 좌석 합, 전체 인원)
         # 점유 테이블은 통째로 쓴다고 보고(합석 안 함), 서 있는 사람도 곧 앉을 수요로 본다. 자리 비움 테이블도 점유로 셈
         capacity = summ.get("seats") or CAPACITY
         s_occ = capacity - (summ.get("free_seats") or 0)
-        n_occ = summ["total"] - summ["empty"]
+        n_occ = summ["total"] - (summ.get("empty") or 0)
         used_seats = max(s_occ, people or 0)
-        seat_range = [capacity - used_seats, capacity - max(n_occ, people or 0)]   # 빈 좌석 [보수, 낙관]
-        free_ratio = (capacity - used_seats) / capacity
+        # 빈 좌석 [보수, 낙관]. 사람이 좌석보다 많이 잡혀도 음수가 되지 않게 0 에서 자른다
+        seat_range = [max(0, capacity - used_seats), max(0, capacity - max(n_occ, people or 0))]
+        free_ratio = max(0.0, (capacity - used_seats) / capacity)
         basis = "seats+people"
     else:
         capacity = CAPACITY
@@ -469,7 +491,7 @@ def feedback():
 @app.get("/api/feedback")
 def feedback_list():
     """팀용 의견 조회 (토큰 필요): 단계별 응답 수와 최근 의견."""
-    if request.headers.get("X-API-Key") != TOKEN:
+    if not token_ok():
         return jsonify(error="unauthorized"), 401
     with db() as con:
         summary = [dict(r) for r in con.execute(
@@ -509,7 +531,11 @@ def visit():
 
 def from_tailnet():
     # 공개 주소(Funnel)로 들어온 요청은 127.0.0.1에서 오고, 팀 기기는 Tailscale 주소(100.x)에서 직접 온다
-    return (request.remote_addr or "").startswith("100.")
+    # "100." 으로 시작하는지만 보면 Tailscale 과 무관한 100.0.0.0/8 전체가 통과한다. 정확한 대역으로 확인한다
+    try:
+        return ipaddress.ip_address(request.remote_addr or "") in TAILNET
+    except ValueError:
+        return False
 
 
 def _daily_rows():
@@ -786,7 +812,7 @@ ul.cm p{{margin:4px 0 0}} .empty{{color:var(--faint);margin:0}}
 <tbody>{usage_rows}</tbody></table></div>
 <p class="note">이용 한 번 = 사용 중이 된 때부터 빈 자리가 될 때까지예요. 잠깐 자리를 비웠다가 돌아오면 같은 이용으로 셉니다. 빈 자리로 바뀌기까지 기다리는 {TBL_EMPTY // 60}분은 뺐어요.</p></section>
 
-<div class="how">우리 기기의 방문·의견을 빼려면 각 기기에서 한 번만 <code>https://babmeok.tail976ee0.ts.net/?team=1</code> 을 열어 두세요. 그 기기의 방문은 세지 않고, 의견은 "팀 테스트"로 따로 저장돼요.</div>
+<div class="how">우리 기기의 방문·의견을 빼려면 각 기기에서 한 번만 <code>https://<공개 주소>/?team=1</code> 을 열어 두세요. 그 기기의 방문은 세지 않고, 의견은 "팀 테스트"로 따로 저장돼요.</div>
 </div>
 <script>setTimeout(() => location.reload(), 60000);</script>
 </body></html>"""
@@ -804,7 +830,7 @@ def get_layout():
 
 @app.post("/api/layout")
 def set_layout():
-    if request.headers.get("X-API-Key") != TOKEN:
+    if not token_ok():
         return jsonify(error="unauthorized"), 401
     obj = request.get_json(force=True)
     if not isinstance(obj, dict) or "seats" not in obj:

@@ -1,0 +1,3 @@
+# 서버 (학생용 웹과 API). 설치: pip install -r requirements.txt
+flask>=3.0,<4
+gunicorn>=22

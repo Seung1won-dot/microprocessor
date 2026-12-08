@@ -1,0 +1,6 @@
+# 라즈베리파이에서 도는 코드. OpenCV·NumPy·Flask 는 apt 로 넣는 편이 빠르다 (docs/설치_가이드.md 1장).
+# pip 로 넣을 때: pip install -r requirements.txt
+opencv-python-headless>=4.8
+numpy>=1.24
+flask>=3.0,<4
+ncnn>=1.0.20240410   # 없어도 동작한다 (OpenCV DNN 으로 자동 대체)

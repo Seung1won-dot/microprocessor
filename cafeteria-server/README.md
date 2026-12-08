@@ -1,7 +1,7 @@
 # cafeteria-server — 맥미니 서버와 학생용 웹
 
 라즈베리파이가 보낸 숫자를 받아 저장하고, 학생용 혼잡도 웹을 보여줍니다.
-맥미니 `~/3학년 2학기/캡스톤/cafeteria-server/`에서 gunicorn으로 포트 8000에 떠 있습니다 (launchd 자동 실행).
+운영 기간(2026-10-21 ~ 11-16)에는 맥미니에서 gunicorn으로 포트 8000에 띄웠습니다 (launchd 자동 실행). 지금은 운영을 끝냈고, 내 컴퓨터에서 예시 데이터로 화면을 열어 볼 수 있습니다 ([README의 "직접 돌려 보기"](../README.md#직접-돌려-보기)).
 
 ## 파일
 
@@ -12,7 +12,6 @@
 | `backup_pi.sh` | 라즈베리파이 기록을 `../cafeteria-backup/`으로 rsync 백업 | 맥미니에 복사 |
 | `launchd/kr.sch.cafeteria.plist` | 서버 자동 실행 (부팅 시 시작, 죽으면 재시작) | `~/Library/LaunchAgents/`에 복사 후 다시 load |
 | `launchd/kr.sch.cafeteria.backup.plist` | 백업 30분마다 실행 | 위와 같음 |
-| `bench_ncnn.py` | OpenCV DNN과 NCNN 속도·검출 수 비교 실험 (10/27, 라즈베리파이에서 실행) | 운영과 무관 |
 | `layout.html`, `layout.json` | 예전 배치도 편집기(`/layout`). **지금은 안 씀** — 배치도는 `index.html`의 `LAYOUT`에 직접 있음 | — |
 
 맥미니에만 있고 저장소에는 없는 것: `token.txt`(전송 토큰), `counts.db`(SQLite 기록), `state_latest.json`, `venv/`, `logs/`.
