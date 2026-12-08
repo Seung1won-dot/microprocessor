@@ -7,6 +7,8 @@ Wants=network-online.target
 User=pi
 WorkingDirectory=/home/pi
 Environment=PYTHONUNBUFFERED=1
+# Tailscale 밖의 기기에서 관리 화면을 열어야 할 때만 채운다 (docs/설치_가이드.md)
+# Environment=ADMIN_KEY=<긴 임의 문자열>
 ExecStart=/usr/bin/python3 /home/pi/people_count.py
 Restart=always
 RestartSec=5

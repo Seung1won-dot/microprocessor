@@ -1,4 +1,6 @@
 import csv
+import hmac
+import ipaddress
 import json
 import logging
 import os
@@ -853,6 +855,42 @@ document.getElementById('themeBtn').addEventListener('click', () => {
 setInterval(update, 1000); update();
 </script></body></html>
 """
+
+
+# ---------------- 접근 제한 ----------------
+# 이 화면은 카메라 영상을 그대로 보여 주고 구역·테이블 설정도 바꾼다. 그래서 아무 기기나 열 수 있으면 안 된다.
+# 통과하는 경우는 셋뿐이다: 파이 자신(127.0.0.1), Tailscale 로 들어온 팀 기기, 관리 열쇠를 가진 요청.
+# 열쇠는 환경 변수 ADMIN_KEY 로 준다. 비워 두면 열쇠로는 아무도 못 들어온다(기본값이 닫힘).
+TAILNET = ipaddress.ip_network("100.64.0.0/10")   # Tailscale 이 기기에 주는 주소 범위
+ADMIN_KEY = os.environ.get("ADMIN_KEY", "").strip()
+ADMIN_COOKIE = "admin_key"
+
+
+def _trusted_addr(addr):
+    try:
+        ip = ipaddress.ip_address(addr or "")
+    except ValueError:
+        return False
+    return ip.is_loopback or ip in TAILNET
+
+
+def _key_ok(value):
+    # 열쇠가 설정돼 있지 않으면 어떤 값도 통과시키지 않는다. 비교는 걸린 시간으로 글자를 추측하지 못하게 compare_digest 로 한다
+    return bool(ADMIN_KEY) and hmac.compare_digest((value or "").encode(), ADMIN_KEY.encode())
+
+
+@app.before_request
+def restrict_access():
+    if _trusted_addr(request.remote_addr):
+        return None
+    if _key_ok(request.headers.get("X-Admin-Key")) or _key_ok(request.cookies.get(ADMIN_COOKIE)):
+        return None
+    if _key_ok(request.args.get("key")):
+        # 주소에 열쇠를 붙여 한 번 열면 쿠키에 담고, 열쇠가 주소창과 기록에 남지 않게 같은 주소로 다시 보낸다
+        resp = Response(status=302, headers={"Location": request.path})
+        resp.set_cookie(ADMIN_COOKIE, ADMIN_KEY, httponly=True, samesite="Strict", max_age=12 * 3600)
+        return resp
+    return Response("not found", status=404)
 
 
 @app.route("/")
