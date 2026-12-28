@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: cafeteria-server/requirements*.txt
+
+      - name: 서버 패키지 설치
+        run: pip install -r cafeteria-server/requirements-dev.txt
+
+      # 라즈베리파이 코드는 카메라와 OpenCV 가 있어야 돌아서, 여기서는 문법만 확인한다.
+      - name: 문법 확인 (서버 · 라즈베리파이)
+        run: python -m py_compile cafeteria-server/*.py pi/*.py
+
+      - name: 서버 테스트
+        working-directory: cafeteria-server
+        run: python -m pytest -q

@@ -4,6 +4,10 @@
 # 저장소에 올릴 파일만 예외로 허용
 !.gitignore
 !README.md
+!LICENSE
+!.github/
+!.github/workflows/
+!.github/workflows/ci.yml
 !docs/
 !docs/**/
 !docs/**/*.md
